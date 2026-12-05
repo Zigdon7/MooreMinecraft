@@ -30,6 +30,7 @@
     }
   ],
   "server_source": "66d412f496fe7834aaeaa427533528f7fd33e159",
-  "native_source": "1d70914962e8f71315af47bc93bfaaa31a06b8d3",
-  "native_sha256": "1ee1ae554186a73014d67dc41685daef3664564ceaa17418578506baee6dbc62"
+  "native_source": "5c1133fa33dbed042682e5ca15cfcf1837625ae1",
+  "native_sha256": "fd3349faa9bfa01e200c90220f5b0a838a6222a806d5204b9cfc4841b39e7c24",
+  "engine_manifest": "https://github.com/Zigdon7/MooreMinecraft/releases/download/fishing-staging-5c1133f/engine-manifest.json"
 }
