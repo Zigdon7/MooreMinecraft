@@ -41,3 +41,5 @@ Placing a vanilla lodestone registers it as a waypoint shared with all players, 
 The updater installs only JARs into the selected profile. It does not modify Minecraft accounts, the launcher, saves/worlds or the production server. It verifies pinned release tag, size, SHA-256 and Fabric mod ID. **Roll back last update** restores the prior managed JAR set; interrupted updates are recovered before another install/rollback.
 
 A Windows startup screenshot/test is not proof of successful installation into every user's launcher. Minecraft rendering, live multiplayer behavior and payment recovery remain in-game test gates; this is not a stable release.
+
+Durability/XP-bar acceptance must be done in Survival, not Creative. Pick up a rod from the Creative inventory first, then have the operator switch the authenticated staging player to Survival. Do not mistake Creative damage immunity or hidden XP bar for a fishing failure.

@@ -21,3 +21,5 @@ Join shared staging with a real Java 26.3 client. Cast into open water: see line
 ## Build-cache isolation
 
 Use a candidate-private Cargo target directory. Reusing the old stonecutter release target produced stale pumpkin-util/pumpkin-data artifacts (missing the new Vector3 elementwise multiplication and EquipmentSlot::from_hand) despite the candidate sources containing both. That build failed and was not deployed. The final binary must come from /home/mc/fishing-fix/target, not the shared old target.
+
+Durability/XP-bar acceptance must be done in Survival, not Creative. Pick up a rod from the Creative inventory first, then have the operator switch the authenticated staging player to Survival. Do not mistake Creative damage immunity or hidden XP bar for a fishing failure.
