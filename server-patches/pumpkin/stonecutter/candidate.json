@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "purpose": "stonecutter staging candidate",
+  "minecraft_java": "26.3",
+  "protocol": 777,
+  "source_commit": "8cff54d5a776c229dde5644d80ec9bfac774cfa8",
+  "base_commit": "1d70914962e8f71315af47bc93bfaaa31a06b8d3",
+  "upstream_pr": "https://github.com/Pumpkin-MC/Pumpkin/pull/4525",
+  "upstream_head": "1ecb2b13cdefa5aaedd77da71d3161d264d1de24",
+  "patch_sha256": "5b755571a8071e105891ff0e8dd533fc1f4f2444ef523972e29cd9ccda883603",
+  "tests": {
+    "protocol": {
+      "passed": 146,
+      "failed": 0
+    },
+    "stonecutter_inventory": {
+      "passed": 5,
+      "failed": 0
+    }
+  },
+  "eyeblossom_source_guard": "passed",
+  "plugin_abi": "pumpkin:plugin@0.1.0 (unchanged)",
+  "real_client_gui": "not verified",
+  "production_promoted": false
+}

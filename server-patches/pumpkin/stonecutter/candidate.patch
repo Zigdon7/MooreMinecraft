@@ -1,0 +1,1023 @@
+diff --git a/STONECUTTER-FIX.md b/STONECUTTER-FIX.md
+new file mode 100644
+index 0000000..0da06d7
+--- /dev/null
++++ b/STONECUTTER-FIX.md
+@@ -0,0 +1,41 @@
++# Saturn stonecutter candidate
++
++Base: 1d70914962e8f71315af47bc93bfaaa31a06b8d3 (deployed protected eyeblossom + force-load + legacy preload ABI).
++Adapted existing upstream PR https://github.com/Pumpkin-MC/Pumpkin/pull/4525,
++head 1ecb2b13cdefa5aaedd77da71d3161d264d1de24; downloaded diff SHA256
++19b46372d7ad3fa628185e240973a3fa4782e020befaaeeedb0fbfad53ca333f.
++No unrelated fishing patch is included. No PR was opened.
++
++The previous server defined UPDATE_RECIPES but never sent it. Java 26.3 clients use
++its single-input recipe list to populate the stonecutter options. The candidate
++sends recipes on join and reload, and fixes return/consumption of input on close,
++result pickup and drop. It does not provide complete vanilla recipe parity:
++item property sets are still empty. Unresolved dynamic tags are omitted.
++
++Vanilla 26.3 server classes reviewed via JDK javap bytecode:
++ClientboundUpdateRecipesPacket.STREAM_CODEC (property map then SingleInputSet),
++SelectableRecipe.SingleInputSet.noRecipeCodec (entry list), and
++StonecutterMenu.setupRecipeList / removed (input filtering and return input,
++discard result preview). GUI rendering and full plugin-event reentrancy are not
++independently play-tested. Bytecode captures are in /home/mc/stonecutter-fix/.
++
++Checks on 2026-12-05:
++- pumpkin-protocol library tests: 146 passed.
++- stonecutter inventory regressions: 5 passed (stone/stone bricks offer chiseled
++  result, normal pickup consumes one, close returns input without free output,
++  Q charges once, shift-click crafts all 64 without leaving output).
++- exact protected eyeblossom source preflight passes.
++- no WIT, host ABI, plugin or client-pack sources changed.
++
++Build uses the pre-existing user-local Zig C toolchain, not system packages:
++/home/mc/stonecutter-fix/build-and-test.sh. Candidate hashes and runtime evidence
++must be recorded after building; source checks alone are not runtime proof.
++Shared staging: /home/mc/stonecutter-staging, port 25566, separate Creative world,
++Java 26.3 protocol 777, online authentication enabled.
++
++Before promotion: shared staging must run the exact candidate and matching
++artifact manifest; verify running executable hash and relevant tests. Real-client
++check: insert stone and stone bricks, choose chiseled stone bricks, pick up,
++shift-click, Q-drop, close with input, reconnect and /reload. Capture the GUI.
++Retain protected mitigation, fresh verified full backup, exact rollback binary
++and matching Atlas WASM. Never copy staging world data into live.
+diff --git a/crates/pumpkin-config/src/recipe.rs b/crates/pumpkin-config/src/recipe.rs
+index 5eb055e..cf79985 100644
+--- a/crates/pumpkin-config/src/recipe.rs
++++ b/crates/pumpkin-config/src/recipe.rs
+@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
+ #[derive(Deserialize, Serialize)]
+ #[serde(default)]
+ pub struct RecipeConfig {
+-    /// Whether recipes are sent to clients, enabling the recipe book.
++    /// Whether the recipe book packets are sent when a player joins. The stonecutter recipes are
++    /// always sent, because the stonecutter does not work without them.
+     pub send_recipes: bool,
+ }
+ 
+diff --git a/crates/pumpkin-core/src/entity/player.rs b/crates/pumpkin-core/src/entity/player.rs
+index ce56d66..0df1520 100644
+--- a/crates/pumpkin-core/src/entity/player.rs
++++ b/crates/pumpkin-core/src/entity/player.rs
+@@ -11,7 +11,9 @@ use std::collections::{HashMap, VecDeque};
+ use std::f64::consts::TAU;
+ use std::num::NonZero;
+ use std::str::FromStr;
+-use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Ordering};
++use std::sync::atomic::{
++    AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering,
++};
+ use std::sync::{Arc, Mutex, Weak};
+ use std::time::{Duration, Instant};
+ 
+@@ -532,6 +534,13 @@ const fn bedrock_mount_slot(
+     }
+ }
+ 
++/// Screens closed in a row before another one is opened, see `close_open_screen_handler`.
++const MAX_SCREEN_CLOSES: usize = 4;
++
++fn screen_handler_addr(handler: &Arc<std::sync::Mutex<dyn ScreenHandler>>) -> usize {
++    Arc::as_ptr(handler).cast::<()>().addr()
++}
++
+ fn bedrock_container_type(window_type: Option<WindowType>, block: Option<&'static Block>) -> u8 {
+     match window_type {
+         Some(WindowType::Crafting) => 1,
+@@ -698,6 +707,8 @@ pub struct Player {
+     pub held_chunk_tickets: Mutex<Option<HeldChunkTickets>>,
+     pub chunk_send_epoch: AtomicU32,
+     pub has_played_before: AtomicBool,
++    /// Address of the screen handler being closed, 0 when none.
++    closing_screen: AtomicUsize,
+     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
+     pub chat_session: Arc<Mutex<ChatSession>>,
+     pub signature_cache: Mutex<MessageCache>,
+@@ -1041,6 +1052,7 @@ impl Player {
+             last_food_saturation: AtomicBool::new(true),
+             subscribed_debug_sample: AtomicBool::new(false),
+             has_played_before: AtomicBool::new(false),
++            closing_screen: AtomicUsize::new(0),
+             root_vehicle_uuid: AtomicCell::new(None),
+             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
+             signature_cache: Mutex::new(MessageCache::default()),
+@@ -6319,6 +6331,32 @@ impl Player {
+             .store(current_id % 100 + 1, Ordering::Relaxed);
+     }
+ 
++    /// Vanilla `ServerPlayer.openMenu`: a screen other than the player's own is closed before
++    /// another one replaces it, so its `on_closed` returns the items inside.
++    ///
++    /// Returns false when a screen is still open after the bounded closes, in which case the
++    /// caller must not open another one over it.
++    fn close_open_screen_handler(&self) -> bool {
++        let own: Arc<std::sync::Mutex<dyn ScreenHandler>> = self.player_screen_handler.clone();
++        // A close event can open another screen, which is closed as well. Bounded so a plugin
++        // that reopens a screen on every close cannot loop forever.
++        for _ in 0..MAX_SCREEN_CLOSES {
++            let current: Arc<std::sync::Mutex<dyn ScreenHandler>> = self
++                .current_screen_handler
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner)
++                .clone();
++            // The screen whose `InventoryCloseEvent` is running must not be closed again.
++            if Arc::ptr_eq(&current, &own)
++                || screen_handler_addr(&current) == self.closing_screen.load(Ordering::Relaxed)
++            {
++                return true;
++            }
++            self.close_handled_screen();
++        }
++        false
++    }
++
+     pub fn close_handled_screen(&self) {
+         let (sync_id, bedrock_window_type) = {
+             let current_handler_guard = self
+@@ -6355,11 +6393,23 @@ impl Player {
+     }
+ 
+     pub fn on_handled_screen_closed(&self) {
++        // Restored on every exit, including a panic in a plugin handler, so nested closes unwind.
++        struct ClosingGuard<'a>(&'a AtomicUsize, usize);
++        impl Drop for ClosingGuard<'_> {
++            fn drop(&mut self) {
++                self.0.store(self.1, Ordering::Relaxed);
++            }
++        }
+         let current_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> = self
+             .current_screen_handler
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner)
+             .clone();
++        let previous = self.closing_screen.swap(
++            screen_handler_addr(&current_screen_handler),
++            Ordering::Relaxed,
++        );
++        let _closing = ClosingGuard(&self.closing_screen, previous);
+ 
+         let window_type = {
+             let mut handler = current_screen_handler
+@@ -6383,6 +6433,17 @@ impl Player {
+             server.plugin_manager.fire_blocking(&server, &mut event);
+         }
+ 
++        // An `InventoryCloseEvent` handler may have opened another screen, which stays open.
++        if !Arc::ptr_eq(
++            &*self
++                .current_screen_handler
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner),
++            &current_screen_handler,
++        ) {
++            return;
++        }
++
+         let player_screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>> =
+             self.player_screen_handler.clone();
+ 
+@@ -6451,16 +6512,8 @@ impl Player {
+         screen_handler_factory: &dyn ScreenHandlerFactory,
+         block_pos: Option<BlockPos>,
+     ) -> Option<u8> {
+-        if !self
+-            .current_screen_handler
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .as_any()
+-            .is::<PlayerScreenHandler>()
+-        {
+-            self.close_handled_screen();
++        if !self.close_open_screen_handler() {
++            return None;
+         }
+ 
+         let server = self.world().server.upgrade();
+@@ -6484,6 +6537,11 @@ impl Player {
+             &self.inventory,
+             self,
+         ) {
++            // The event above or a plugin factory can open another screen (a stonecutter, a chest,
++            // ...) in the meantime, and it must not be replaced without being closed.
++            if !self.close_open_screen_handler() {
++                return None;
++            }
+             let screen_handler_temp = screen_handler
+                 .lock()
+                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+@@ -6513,7 +6571,7 @@ impl Player {
+                 .lock()
+                 .unwrap_or_else(std::sync::PoisonError::into_inner) = screen_handler;
+             self.open_container_pos.store(block_pos);
+-            Some(self.screen_handler_sync_id.load(Ordering::Relaxed))
++            Some(sync_id)
+         } else {
+             if self.is_spectator() {
+                 self.send_system_message_raw(
+@@ -6573,16 +6631,8 @@ impl Player {
+         bedrock_slots: NbtCompound,
+         create_handler: impl FnOnce(u8, &Arc<PlayerInventory>) -> SharedScreenHandler,
+     ) -> bool {
+-        if !self
+-            .current_screen_handler
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .as_any()
+-            .is::<PlayerScreenHandler>()
+-        {
+-            self.close_handled_screen();
++        if !self.close_open_screen_handler() {
++            return false;
+         }
+ 
+         let world = self.world();
+@@ -6599,6 +6649,10 @@ impl Player {
+             }
+         }
+ 
++        // Same as `open_handled_screen`: a screen opened by the event handler must be closed too.
++        if !self.close_open_screen_handler() {
++            return false;
++        }
+         self.increment_screen_handler_sync_id();
+         let sync_id = self.screen_handler_sync_id.load(Ordering::Relaxed);
+         let screen_handler = create_handler(sync_id, &self.inventory);
+@@ -6636,16 +6690,8 @@ impl Player {
+         screen_handler: Arc<std::sync::Mutex<dyn ScreenHandler>>,
+         title: &TextComponent,
+     ) {
+-        if !self
+-            .current_screen_handler
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .as_any()
+-            .is::<PlayerScreenHandler>()
+-        {
+-            self.close_handled_screen();
++        if !self.close_open_screen_handler() {
++            return;
+         }
+ 
+         let screen_handler_temp = screen_handler
+diff --git a/crates/pumpkin-core/src/net/java/mod.rs b/crates/pumpkin-core/src/net/java/mod.rs
+index ff503ef..a5a2ab4 100644
+--- a/crates/pumpkin-core/src/net/java/mod.rs
++++ b/crates/pumpkin-core/src/net/java/mod.rs
+@@ -1,4 +1,8 @@
+-use pumpkin_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CPlayDisconnect};
++use pumpkin_protocol::codec::recipe::DynamicRecipe;
++use pumpkin_protocol::java::client::play::{
++    CChunkBatchEnd, CChunkBatchStart, CPlayDisconnect, CUpdateRecipes,
++    stonecutter_update_recipes_data,
++};
+ use pumpkin_world::level::SyncChunk;
+ use std::net::SocketAddr;
+ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+@@ -662,6 +666,17 @@ impl JavaClient {
+         Self::serialize_packet_for_version(packet, CURRENT_MC_VERSION)
+     }
+ 
++    /// The stonecutter list of vanilla's `UPDATE_RECIPES`, sent on join and after a datapack
++    /// reload. The item property sets (furnace, smithing, ...) are not included yet.
++    pub fn stonecutter_recipes_packet(&self, dynamic_recipes: &[DynamicRecipe]) -> Option<Bytes> {
++        let version = self.version.load();
++        if version < JavaMinecraftVersion::V_1_21_2 {
++            return None;
++        }
++        let recipes = stonecutter_update_recipes_data(dynamic_recipes, version).ok()?;
++        self.serialize_packet(&CUpdateRecipes::new(&recipes)).ok()
++    }
++
+     pub fn try_send_packet<P: ClientPacket>(&self, packet: &P) {
+         if let Ok(data) = self.serialize_packet(packet) {
+             self.try_enqueue_packet(data);
+diff --git a/crates/pumpkin-core/src/server/mod.rs b/crates/pumpkin-core/src/server/mod.rs
+index 2ea86a9..cfa6209 100644
+--- a/crates/pumpkin-core/src/server/mod.rs
++++ b/crates/pumpkin-core/src/server/mod.rs
+@@ -586,6 +586,8 @@ impl Server {
+             .execute_function(server, &source, "#minecraft:load");
+ 
+         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
++        // The stonecutter list only depends on the client version, so build it once per version.
++        let mut stonecutter_packets = std::collections::BTreeMap::new();
+         for player in self.get_all_players() {
+             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
+                 let add_packet = pumpkin_protocol::java::client::play::CRecipeBookAdd::new(
+@@ -595,6 +597,13 @@ impl Server {
+                 if let Ok(data) = java_client.serialize_packet(&add_packet) {
+                     java_client.try_enqueue_packet(data);
+                 }
++                if let Some(data) = stonecutter_packets
++                    .entry(java_client.version.load())
++                    .or_insert_with(|| java_client.stonecutter_recipes_packet(&dynamic_recipes))
++                    .clone()
++                {
++                    java_client.try_enqueue_packet(data);
++                }
+             }
+         }
+     }
+diff --git a/crates/pumpkin-core/src/server/recipe.rs b/crates/pumpkin-core/src/server/recipe.rs
+index a8a09a6..02cf23c 100644
+--- a/crates/pumpkin-core/src/server/recipe.rs
++++ b/crates/pumpkin-core/src/server/recipe.rs
+@@ -1,10 +1,13 @@
+ use std::sync::RwLock;
++use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+ pub use pumpkin_protocol::codec::recipe::DynamicRecipe;
+ 
+ pub struct RecipeManager {
+     dynamic_recipes: RwLock<Vec<DynamicRecipe>>,
++    /// Bumped on every change, so a sender can tell that the recipes changed while it was sending.
++    generation: AtomicU64,
+ }
+ 
+ impl Default for RecipeManager {
+@@ -18,6 +21,7 @@ impl RecipeManager {
+     pub const fn new() -> Self {
+         Self {
+             dynamic_recipes: RwLock::new(Vec::new()),
++            generation: AtomicU64::new(0),
+         }
+     }
+ 
+@@ -27,6 +31,7 @@ impl RecipeManager {
+             .write()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         recipes.push(recipe);
++        self.generation.fetch_add(1, Ordering::Release);
+     }
+ 
+     pub fn add_recipes(&self, new_recipes: impl IntoIterator<Item = DynamicRecipe>) {
+@@ -35,6 +40,7 @@ impl RecipeManager {
+             .write()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         recipes.extend(new_recipes);
++        self.generation.fetch_add(1, Ordering::Release);
+     }
+ 
+     pub fn set_recipes(&self, new_recipes: Vec<DynamicRecipe>) {
+@@ -43,6 +49,7 @@ impl RecipeManager {
+             .write()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         *recipes = new_recipes;
++        self.generation.fetch_add(1, Ordering::Release);
+     }
+ 
+     pub fn clear(&self) {
+@@ -51,6 +58,11 @@ impl RecipeManager {
+             .write()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         recipes.clear();
++        self.generation.fetch_add(1, Ordering::Release);
++    }
++
++    pub fn generation(&self) -> u64 {
++        self.generation.load(Ordering::Acquire)
+     }
+ 
+     pub fn get_dynamic_recipes_internal(&self) -> Vec<DynamicRecipe> {
+diff --git a/crates/pumpkin-core/src/world/mod.rs b/crates/pumpkin-core/src/world/mod.rs
+index 56f690c..adffe89 100644
+--- a/crates/pumpkin-core/src/world/mod.rs
++++ b/crates/pumpkin-core/src/world/mod.rs
+@@ -201,6 +201,8 @@ use weather::Weather;
+ 
+ const MAX_LIGHT_LEVEL: u8 = 15;
+ const LIGHTNING_ROD_SEARCH_RADIUS: i32 = 128;
++/// Join resends of the stonecutter list while the recipes keep changing.
++const MAX_STONECUTTER_SENDS: usize = 3;
+ pub const MOON_BRIGHTNESS_PER_PHASE: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
+ 
+ fn bedrock_chest_block_actor(state_id: BlockStateId, position: BlockPos) -> Option<NbtCompound> {
+@@ -3971,17 +3973,31 @@ impl World {
+             .send_current_equipment_attribute_modifiers();
+ 
+         if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+-            && server.advanced_config.recipe.send_recipes
+             && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
+         {
+-            let settings_packet = CRecipeBookSettings::default_closed();
+-            if let Ok(data) = java_client.serialize_packet(&settings_packet) {
+-                java_client.send_packet_now(data).await;
++            if server.advanced_config.recipe.send_recipes {
++                let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
++                let settings_packet = CRecipeBookSettings::default_closed();
++                if let Ok(data) = java_client.serialize_packet(&settings_packet) {
++                    java_client.send_packet_now(data).await;
++                }
++                let add_packet = CRecipeBookAdd::new(true, &dynamic_recipes);
++                if let Ok(data) = java_client.serialize_packet(&add_packet) {
++                    java_client.send_packet_now(data).await;
++                }
+             }
+-            let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
+-            let add_packet = CRecipeBookAdd::new(true, &dynamic_recipes);
+-            if let Ok(data) = java_client.serialize_packet(&add_packet) {
+-                java_client.send_packet_now(data).await;
++            // The stonecutter list is not part of the recipe book, so it is always sent. A reload
++            // during the sends broadcasts its own list, which an older snapshot must not replace.
++            // Capped so recipes that keep changing cannot hold the join; a later reload covers them.
++            for _ in 0..MAX_STONECUTTER_SENDS {
++                let generation = server.recipe_manager.generation();
++                let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
++                if let Some(data) = java_client.stonecutter_recipes_packet(&dynamic_recipes) {
++                    java_client.send_packet_now(data).await;
++                }
++                if generation == server.recipe_manager.generation() {
++                    break;
++                }
+             }
+         }
+         let msg_comp = TextComponent::translate_cross(
+diff --git a/crates/pumpkin-inventory/src/screen_handler.rs b/crates/pumpkin-inventory/src/screen_handler.rs
+index d71ecba..be8423f 100644
+--- a/crates/pumpkin-inventory/src/screen_handler.rs
++++ b/crates/pumpkin-inventory/src/screen_handler.rs
+@@ -959,9 +959,9 @@ pub trait ScreenHandler: Send + Sync {
+                             // player.handleCreativeModeItemDrop(itemStack);
+                         }
+                     } else {
++                        // `safe_take` already calls `on_take_item`, as vanilla `Slot.safeTake` does.
+                         let drop_stack = slot.safe_take(1, u8::MAX, player);
+                         if !drop_stack.is_empty() {
+-                            slot.on_take_item(player, &drop_stack);
+                             player.drop_item(drop_stack, true);
+                         }
+                     }
+diff --git a/crates/pumpkin-inventory/src/stonecutter_screen_handler.rs b/crates/pumpkin-inventory/src/stonecutter_screen_handler.rs
+index 5b7423c..39ea562 100644
+--- a/crates/pumpkin-inventory/src/stonecutter_screen_handler.rs
++++ b/crates/pumpkin-inventory/src/stonecutter_screen_handler.rs
+@@ -165,9 +165,15 @@ impl ScreenHandler for StonecutterScreenHandler {
+         player: &dyn InventoryPlayer,
+     ) {
+         self.internal_on_slot_click(slot_index, button, action_type, player);
+-        if slot_index == 0 {
+-            self.update_output();
+-        }
++        // Vanilla recomputes the result whenever the input container changes, which any click can do
++        // (taking the result, a double click gathering the input).
++        self.update_output();
++    }
++
++    fn on_closed(&mut self, player: &dyn InventoryPlayer) {
++        self.default_on_closed(player);
++        self.output_inventory.remove_stack(0);
++        self.drop_inventory(player, self.input_inventory.clone());
+     }
+ 
+     fn quick_move(&mut self, player: &dyn InventoryPlayer, slot_index: i32) -> ItemStack {
+@@ -202,6 +208,12 @@ impl ScreenHandler for StonecutterScreenHandler {
+                     let mut taken_stack = stack.clone();
+                     taken_stack.set_count(stack.item_count - slot_stack.item_count);
+                     slot.on_take_item(player, &taken_stack);
++                    // Vanilla drops what did not fit, so a paid result is not left in the slot.
++                    if !slot_stack.is_empty() {
++                        player.drop_item(slot_stack.clone(), false);
++                        slot.set_stack(ItemStack::EMPTY.clone());
++                    }
++                    self.update_output();
+                 }
+             }
+         }
+@@ -282,3 +294,207 @@ impl Slot for StonecutterOutputSlot {
+         self.inventory.mark_dirty();
+     }
+ }
++
++#[cfg(test)]
++mod regression_tests {
++    use super::*;
++    use crate::entity_equipment::EntityEquipment;
++    use pumpkin_data::{data_component_impl::EquipmentSlot, statistic::CustomStatistic};
++    use pumpkin_protocol::java::client::play::{
++        CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem,
++        CSetPlayerInventory, CSetSelectedSlot,
++    };
++    use std::sync::{Mutex, atomic::AtomicI32};
++    struct TestPlayer {
++        inventory: Arc<PlayerInventory>,
++        experience: AtomicI32,
++        traded: AtomicI32,
++    }
++
++    impl TestPlayer {
++        fn new(inventory: Arc<PlayerInventory>) -> Self {
++            Self {
++                inventory,
++                experience: AtomicI32::new(0),
++                traded: AtomicI32::new(0),
++            }
++        }
++    }
++
++    impl InventoryPlayer for TestPlayer {
++        fn as_any(&self) -> &dyn Any {
++            self
++        }
++
++        fn drop_item(&self, _item: ItemStack, _retain_ownership: bool) {}
++
++        fn get_inventory(&self) -> Arc<PlayerInventory> {
++            self.inventory.clone()
++        }
++
++        fn has_infinite_materials(&self) -> bool {
++            false
++        }
++
++        fn is_creative(&self) -> bool {
++            false
++        }
++
++        fn experience_level(&self) -> i32 {
++            0
++        }
++
++        fn add_experience_levels(&self, _levels: i32) {}
++
++        fn enchantment_seed(&self) -> i32 {
++            0
++        }
++
++        fn set_enchantment_seed(&self, _seed: i32) {}
++
++        fn enqueue_inventory_packet(
++            &self,
++            _packet: &CSetContainerContent,
++            _window_type: Option<WindowType>,
++        ) {
++        }
++
++        fn enqueue_slot_packet(
++            &self,
++            _packet: &CSetContainerSlot,
++            _window_type: Option<WindowType>,
++            _total_slots: usize,
++        ) {
++        }
++
++        fn enqueue_cursor_packet(&self, _packet: &CSetCursorItem) {}
++
++        fn enqueue_property_packet(
++            &self,
++            _packet: &CSetContainerProperty,
++            _window_type: Option<WindowType>,
++        ) {
++        }
++
++        fn enqueue_slot_set_packet(&self, _packet: &CSetPlayerInventory) {}
++
++        fn enqueue_set_held_item_packet(&self, _packet: &CSetSelectedSlot) {}
++
++        fn enqueue_equipment_change(&self, _slot: &EquipmentSlot, _stack: &ItemStack) {}
++
++        fn award_experience(&self, amount: i32) {
++            self.experience.fetch_add(amount, Ordering::Relaxed);
++        }
++
++        fn increment_stat(&self, category: StatisticCategory, stat_id: i32, amount: i32) {
++            if category == StatisticCategory::Custom
++                && stat_id == CustomStatistic::TradedWithVillager as i32
++            {
++                self.traded.fetch_add(amount, Ordering::Relaxed);
++            }
++        }
++
++        fn play_block_sound(&self, _sound: pumpkin_data::sound::Sound, _pitch: f32) {}
++    }
++
++    fn setup() -> (StonecutterScreenHandler, TestPlayer) {
++        let inventory = Arc::new(PlayerInventory::new(
++            Arc::new(Mutex::new(EntityEquipment::new())),
++            Arc::new(rustc_hash::FxHashMap::default()),
++        ));
++        let handler = StonecutterScreenHandler::new(1, &inventory, None);
++        (handler, TestPlayer::new(inventory))
++    }
++
++    fn select_chiseled(handler: &mut StonecutterScreenHandler, player: &TestPlayer) {
++        let input = handler.input_inventory.get_stack(0);
++        let index = handler
++            .get_available_recipes(&input)
++            .iter()
++            .position(|r| r.result_id == "minecraft:chiseled_stone_bricks")
++            .expect("chiseled stone brick recipe must be available");
++        assert!(handler.on_button_click(player, index as i32));
++    }
++
++    #[test]
++    fn stone_and_stone_bricks_offer_chiseled_result() {
++        for item in [&Item::STONE, &Item::STONE_BRICKS] {
++            let (mut handler, player) = setup();
++            handler
++                .input_inventory
++                .set_stack(0, ItemStack::new(64, item));
++            select_chiseled(&mut handler, &player);
++            let output = handler.output_inventory.get_stack(0);
++            assert_eq!(output.item, &Item::CHISELED_STONE_BRICKS);
++            assert_eq!(output.item_count, 1);
++        }
++    }
++
++    #[test]
++    fn result_pickup_consumes_one_input_and_refreshes() {
++        let (mut handler, player) = setup();
++        handler
++            .input_inventory
++            .set_stack(0, ItemStack::new(2, &Item::STONE));
++        select_chiseled(&mut handler, &player);
++        handler.on_slot_click(1, 0, SlotActionType::Pickup, &player);
++        assert_eq!(handler.input_inventory.get_stack(0).item_count, 1);
++        assert_eq!(
++            handler.get_behaviour().cursor_stack.lock().unwrap().item,
++            &Item::CHISELED_STONE_BRICKS
++        );
++        assert_eq!(handler.output_inventory.get_stack(0).item_count, 1);
++    }
++
++    #[test]
++    fn close_returns_unspent_input_without_granting_preview() {
++        let (mut handler, player) = setup();
++        handler
++            .input_inventory
++            .set_stack(0, ItemStack::new(64, &Item::STONE));
++        select_chiseled(&mut handler, &player);
++        handler.on_closed(&player);
++        assert!(handler.input_inventory.get_stack(0).is_empty());
++        assert!(handler.output_inventory.get_stack(0).is_empty());
++        let mut stones = 0u16;
++        for i in 0..36 {
++            let stack = player.inventory.get_stack(i);
++            if stack.item == &Item::STONE {
++                stones += u16::from(stack.item_count);
++            }
++            assert_ne!(stack.item, &Item::CHISELED_STONE_BRICKS);
++        }
++        assert_eq!(stones, 64);
++    }
++    #[test]
++    fn q_drop_charges_one_input_not_two() {
++        let (mut handler, player) = setup();
++        handler
++            .input_inventory
++            .set_stack(0, ItemStack::new(3, &Item::STONE));
++        select_chiseled(&mut handler, &player);
++        handler.on_slot_click(1, 0, SlotActionType::Throw, &player);
++        assert_eq!(handler.input_inventory.get_stack(0).item_count, 2);
++        assert_eq!(handler.output_inventory.get_stack(0).item_count, 1);
++    }
++
++    #[test]
++    fn shift_click_crafts_stack_and_clears_exhausted_input() {
++        let (mut handler, player) = setup();
++        handler
++            .input_inventory
++            .set_stack(0, ItemStack::new(64, &Item::STONE));
++        select_chiseled(&mut handler, &player);
++        handler.on_slot_click(1, 0, SlotActionType::QuickMove, &player);
++        assert!(handler.input_inventory.get_stack(0).is_empty());
++        assert!(handler.output_inventory.get_stack(0).is_empty());
++        let mut count = 0u16;
++        for i in 0..36 {
++            let stack = player.inventory.get_stack(i);
++            if stack.item == &Item::CHISELED_STONE_BRICKS {
++                count += u16::from(stack.item_count);
++            }
++        }
++        assert_eq!(count, 64);
++    }
++}
+diff --git a/crates/pumpkin-protocol/src/codec/recipe.rs b/crates/pumpkin-protocol/src/codec/recipe.rs
+index 221b085..7ae31ee 100644
+--- a/crates/pumpkin-protocol/src/codec/recipe.rs
++++ b/crates/pumpkin-protocol/src/codec/recipe.rs
+@@ -14,15 +14,12 @@ impl OwnedRecipeIngredient {
+     #[must_use]
+     pub fn match_item(&self, item: &Item) -> bool {
+         match self {
+-            Self::Simple(id) => {
+-                let name = format!("minecraft:{}", item.registry_key);
+-                name == *id
+-            }
++            // Unqualified ids are sent to clients as minecraft ids, so they have to match the same way.
++            Self::Simple(id) => id.strip_prefix("minecraft:").unwrap_or(id) == item.registry_key,
+             Self::Tagged(tag) => item.is_tagged_with(tag).unwrap_or(false),
+-            Self::OneOf(ids) => {
+-                let name = format!("minecraft:{}", item.registry_key);
+-                ids.contains(&name)
+-            }
++            Self::OneOf(ids) => ids
++                .iter()
++                .any(|id| id.strip_prefix("minecraft:").unwrap_or(id) == item.registry_key),
+         }
+     }
+ }
+@@ -148,3 +145,17 @@ impl DynamicRecipe {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ingredient_ids_match_with_or_without_the_namespace() {
++        for id in ["stone", "minecraft:stone"] {
++            assert!(OwnedRecipeIngredient::Simple(id.to_string()).match_item(&Item::STONE));
++            assert!(OwnedRecipeIngredient::OneOf(vec![id.to_string()]).match_item(&Item::STONE));
++        }
++        assert!(!OwnedRecipeIngredient::Simple("stone".to_string()).match_item(&Item::DIRT));
++    }
++}
+diff --git a/crates/pumpkin-protocol/src/java/client/play/recipe_book_add.rs b/crates/pumpkin-protocol/src/java/client/play/recipe_book_add.rs
+index c081352..a703126 100644
+--- a/crates/pumpkin-protocol/src/java/client/play/recipe_book_add.rs
++++ b/crates/pumpkin-protocol/src/java/client/play/recipe_book_add.rs
+@@ -2,8 +2,8 @@ use pumpkin_data::item::Item;
+ use pumpkin_data::item_stack::ItemStack;
+ use pumpkin_data::packet::clientbound::play::RECIPE_BOOK_ADD;
+ use pumpkin_data::recipes::{
+-    CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING, RecipeCategoryTypes,
+-    RecipeIngredientTypes, RecipeResultStruct,
++    CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING,
++    RECIPES_STONECUTTING, RecipeCategoryTypes, RecipeIngredientTypes, RecipeResultStruct,
+ };
+ use pumpkin_macros::java_packet;
+ use pumpkin_util::version::JavaMinecraftVersion;
+@@ -25,6 +25,23 @@ const SLOT_DISPLAY_ITEM: u32 = 4;
+ const SLOT_DISPLAY_ITEM_STACK: u32 = 5;
+ const SLOT_DISPLAY_COMPOSITE: u32 = 10;
+ 
++/// Slot display type ids of clients up to 1.21.11, indexed by the ids above. The newer types
++/// (potion, component, dyed) were added later and shifted the rest.
++const SLOT_DISPLAY_LEGACY_IDS: [u32; 11] = [0, 1, 0, 0, 2, 3, 4, 0, 5, 6, 7];
++
++fn write_slot_display_id(
++    write: &mut impl Write,
++    id: u32,
++    version: JavaMinecraftVersion,
++) -> Result<(), WritingError> {
++    let id = if version <= JavaMinecraftVersion::V_1_21_11 {
++        SLOT_DISPLAY_LEGACY_IDS[id as usize]
++    } else {
++        id
++    };
++    write.write_var_int(&VarInt(id as i32))
++}
++
+ const ENTRY_FLAG_NOTIFICATION: u8 = 0x01;
+ const ENTRY_FLAG_HIGHLIGHT: u8 = 0x02;
+ 
+@@ -64,9 +81,9 @@ impl<'a> CRecipeBookAdd<'a> {
+ fn write_item_slot_display(
+     write: &mut impl Write,
+     item: &Item,
+-    _version: JavaMinecraftVersion,
++    version: JavaMinecraftVersion,
+ ) -> Result<(), WritingError> {
+-    write.write_var_int(&VarInt(SLOT_DISPLAY_ITEM as i32))?;
++    write_slot_display_id(write, SLOT_DISPLAY_ITEM, version)?;
+     write.write_var_int(&VarInt(item.id as i32))?;
+     Ok(())
+ }
+@@ -84,23 +101,23 @@ fn write_item_stack_slot_display(
+     if stack.is_empty() {
+         return write_empty_slot_display(write, version);
+     }
+-    write.write_var_int(&VarInt(SLOT_DISPLAY_ITEM_STACK as i32))?;
++    write_slot_display_id(write, SLOT_DISPLAY_ITEM_STACK, version)?;
+     ItemStackTemplateSerializer::from(stack).write_with_version(write, &version)
+ }
+ 
+ fn write_empty_slot_display(
+     write: &mut impl Write,
+-    _version: JavaMinecraftVersion,
++    version: JavaMinecraftVersion,
+ ) -> Result<(), WritingError> {
+-    write.write_var_int(&VarInt(SLOT_DISPLAY_EMPTY as i32))?;
++    write_slot_display_id(write, SLOT_DISPLAY_EMPTY, version)?;
+     Ok(())
+ }
+ 
+ fn write_any_fuel_slot_display(
+     write: &mut impl Write,
+-    _version: JavaMinecraftVersion,
++    version: JavaMinecraftVersion,
+ ) -> Result<(), WritingError> {
+-    write.write_var_int(&VarInt(SLOT_DISPLAY_ANY_FUEL as i32))?;
++    write_slot_display_id(write, SLOT_DISPLAY_ANY_FUEL, version)?;
+     Ok(())
+ }
+ 
+@@ -152,7 +169,7 @@ fn write_ingredient_slot_display(
+                 if items.len() == 1 {
+                     write_item_slot_display(write, items[0], version)?;
+                 } else {
+-                    write.write_var_int(&VarInt(SLOT_DISPLAY_COMPOSITE as i32))?;
++                    write_slot_display_id(write, SLOT_DISPLAY_COMPOSITE, version)?;
+                     write.write_var_int(&VarInt(items.len() as i32))?;
+                     for item in &items {
+                         write_item_slot_display(write, item, version)?;
+@@ -175,7 +192,7 @@ fn write_ingredient_slot_display(
+             } else if items.len() == 1 {
+                 write_item_slot_display(write, items[0], version)?;
+             } else {
+-                write.write_var_int(&VarInt(SLOT_DISPLAY_COMPOSITE as i32))?;
++                write_slot_display_id(write, SLOT_DISPLAY_COMPOSITE, version)?;
+                 write.write_var_int(&VarInt(items.len() as i32))?;
+                 for item in &items {
+                     write_item_slot_display(write, item, version)?;
+@@ -734,7 +751,7 @@ fn write_dynamic_ingredient_slot_display(
+                 if items.len() == 1 {
+                     write_item_slot_display(write, items[0], version)?;
+                 } else {
+-                    write.write_var_int(&VarInt(SLOT_DISPLAY_COMPOSITE as i32))?;
++                    write_slot_display_id(write, SLOT_DISPLAY_COMPOSITE, version)?;
+                     write.write_var_int(&VarInt(items.len() as i32))?;
+                     for item in &items {
+                         write_item_slot_display(write, item, version)?;
+@@ -758,7 +775,7 @@ fn write_dynamic_ingredient_slot_display(
+             } else if items.len() == 1 {
+                 write_item_slot_display(write, items[0], version)?;
+             } else {
+-                write.write_var_int(&VarInt(SLOT_DISPLAY_COMPOSITE as i32))?;
++                write_slot_display_id(write, SLOT_DISPLAY_COMPOSITE, version)?;
+                 write.write_var_int(&VarInt(items.len() as i32))?;
+                 for item in &items {
+                     write_item_slot_display(write, item, version)?;
+@@ -954,6 +971,45 @@ fn write_dynamic_cooking_entry(
+     Ok(())
+ }
+ 
++/// Builds the `UPDATE_RECIPES` payload: no item property sets, then the stonecutter recipe list.
++///
++/// Entry order must match `StonecutterScreenHandler::get_available_recipes`, since the client
++/// sends the chosen option as an index into its filtered list.
++pub fn stonecutter_update_recipes_data(
++    dynamic_recipes: &[DynamicRecipe],
++    version: JavaMinecraftVersion,
++) -> Result<Vec<u8>, WritingError> {
++    let mut write = Vec::new();
++    write.write_var_int(&VarInt(0))?;
++    let dynamic: Vec<_> = dynamic_recipes
++        .iter()
++        .filter_map(|r| match r {
++            // A tag the server cannot resolve never matches on the server, so listing it would
++            // shift the option indices the client sends back.
++            DynamicRecipe::Stonecutting(r)
++                if !matches!(
++                    &r.ingredient,
++                    crate::codec::recipe::OwnedRecipeIngredient::Tagged(tag)
++                        if resolve_item_tag(tag, version).is_none()
++                ) =>
++            {
++                Some(r)
++            }
++            _ => None,
++        })
++        .collect();
++    write.write_var_int(&VarInt((RECIPES_STONECUTTING.len() + dynamic.len()) as i32))?;
++    for r in RECIPES_STONECUTTING {
++        write_ingredient_holderset(&mut write, &r.ingredient, version)?;
++        write_result_slot_display(&mut write, &r.result, version)?;
++    }
++    for r in dynamic {
++        write_dynamic_ingredient_holderset(&mut write, &r.ingredient, version)?;
++        write_dynamic_result_slot_display(&mut write, &r.result, version)?;
++    }
++    Ok(write)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -972,6 +1028,24 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn slot_display_types_follow_the_client_version() {
++        let result = RecipeResultStruct {
++            id: "minecraft:stone",
++            count: 2,
++            components: &[],
++        };
++        // item_stack is 3 for 1.21.2 and 5 for 26.3
++        for (version, id) in [
++            (JavaMinecraftVersion::V_1_21_2, 3),
++            (JavaMinecraftVersion::V_26_3, 5),
++        ] {
++            let mut bytes = Vec::new();
++            write_result_slot_display(&mut bytes, &result, version).unwrap();
++            assert_eq!(bytes[0], id);
++        }
++    }
++
+     #[test]
+     fn vanilla_recipes_serialize_for_every_recipe_book_version() {
+         let packet = CRecipeBookAdd::new(true, &[]);
+@@ -979,4 +1053,88 @@ mod tests {
+             packet.write_packet_data(Vec::new(), &version).unwrap();
+         }
+     }
++
++    #[test]
++    fn stonecutter_recipes_list_dynamic_entries_after_vanilla_ones_in_order() {
++        use crate::codec::recipe::{
++            OwnedRecipeIngredient, OwnedRecipeResult, OwnedStonecutterRecipe,
++        };
++
++        let recipe = |ingredient: &str, result: &str, count: u8| {
++            DynamicRecipe::Stonecutting(OwnedStonecutterRecipe {
++                recipe_id: format!("test:{result}"),
++                group: None,
++                ingredient: OwnedRecipeIngredient::Simple(ingredient.to_string()),
++                result: OwnedRecipeResult {
++                    item_id: result.to_string(),
++                    count,
++                },
++            })
++        };
++        let recipes = [
++            recipe("minecraft:stone", "minecraft:dirt", 2),
++            recipe("dirt", "minecraft:stone", 3),
++        ];
++        let var = |value: i32| {
++            let mut bytes = Vec::new();
++            VarInt(value).encode(&mut bytes).unwrap();
++            bytes
++        };
++        // ingredient: a single item id (set size + 1 = 2), result: item stack display with
++        // item id, count and no component changes
++        let entry = |ingredient: &Item, result: &Item, count: i32| {
++            [
++                var(2),
++                var(ingredient.id as i32),
++                var(5),
++                var(result.id as i32),
++                var(count),
++                var(0),
++                var(0),
++            ]
++            .concat()
++        };
++        let expected = [
++            entry(&Item::STONE, &Item::DIRT, 2),
++            entry(&Item::DIRT, &Item::STONE, 3),
++        ]
++        .concat();
++
++        let version = JavaMinecraftVersion::V_26_3;
++        let data = stonecutter_update_recipes_data(&recipes, version).unwrap();
++        let vanilla = stonecutter_update_recipes_data(&[], version).unwrap();
++        let mut count_prefix = vec![0u8];
++        count_prefix.extend(var(RECIPES_STONECUTTING.len() as i32 + 2));
++        assert!(data.starts_with(&count_prefix));
++        assert!(data.ends_with(&expected));
++        assert_eq!(
++            data.len() - expected.len(),
++            vanilla.len(),
++            "the vanilla entries are written unchanged before the dynamic ones"
++        );
++    }
++
++    #[test]
++    fn stonecutter_recipes_skip_tags_the_server_cannot_resolve() {
++        use crate::codec::recipe::{
++            OwnedRecipeIngredient, OwnedRecipeResult, OwnedStonecutterRecipe,
++        };
++
++        let unknown_tag = DynamicRecipe::Stonecutting(OwnedStonecutterRecipe {
++            recipe_id: "test:unknown_tag".to_string(),
++            group: None,
++            ingredient: OwnedRecipeIngredient::Tagged("test:does_not_exist".to_string()),
++            result: OwnedRecipeResult {
++                item_id: "minecraft:stone".to_string(),
++                count: 1,
++            },
++        });
++        for version in [JavaMinecraftVersion::V_1_21_2, JavaMinecraftVersion::V_26_3] {
++            assert_eq!(
++                stonecutter_update_recipes_data(std::slice::from_ref(&unknown_tag), version)
++                    .unwrap(),
++                stonecutter_update_recipes_data(&[], version).unwrap(),
++            );
++        }
++    }
+ }
