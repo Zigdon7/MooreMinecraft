@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-12-05T06:03:31.236186+00:00",
+  "release": "https://github.com/Zigdon7/MooreMinecraft/releases/tag/stonecutter-staging-8cff54d",
+  "published_manifest_downloaded": true,
+  "published_binary_downloaded_and_hashed": true,
+  "published_installed_and_running_sha256": "e3736fb7cbae2cc93d39713c6bef94596ef578be57f92f31760bf3d928396fe3",
+  "production_running_sha256": "1ee1ae554186a73014d67dc41685daef3664564ceaa17418578506baee6dbc62",
+  "production_promoted": false,
+  "gui_playtest": "pending human client confirmation"
+}
