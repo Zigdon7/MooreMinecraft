@@ -21,3 +21,5 @@
 - Update the staging download manifests to the matching candidate, verify its actual running binary/plugin hashes and startup/health, and complete the relevant staging checks before promoting those same tested artifacts to production.
 - Production approval does not implicitly waive staging-first. Keep worlds/player data and channel identities separate; promote code/artifacts, never copy staging world data over production. Preserve protected fixes, backups, capability approvals and rollback pairs.
 - Record the staging version/hashes and test results with each production promotion. Do not claim staging is current without checking its running process, installed plugins and download feed.
+
+- **Protected fishing fix (owner, 2026-12-05):** follow `server-patches/pumpkin/fishing/UPDATE-GATE.md` before any engine update. Preserve the backport or a reviewed, regression-tested upstream-main replacement; never silently discard conflicting hunks. Preserve the independent stonecutter and eyeblossom fixes and legacy Atlas ABI.

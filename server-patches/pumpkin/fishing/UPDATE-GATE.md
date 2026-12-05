@@ -1,0 +1,11 @@
+# Protected fishing fix — owner requirement 2026-12-05
+
+Every future Saturn Pumpkin engine candidate must retain the fishing backport or a reviewed, tested upstream replacement. Do not remove it just because upstream main advances, a PR merges, or the patch conflicts.
+
+Reference: upstream PR #3821 at 2dea56b54b44e03ad5c6e8a5084b4554a236a5ef; local combined source 5c1133fa33dbed042682e5ca15cfcf1837625ae1. Apply `fishing-backport.patch` to the protected base with stonecutter 8cff54d content already present. Run `git apply --check` first; never apply twice. If reverse check succeeds, the exact patch is already present. If neither check succeeds, stop and review the conflicting sources; port the behavior deliberately, not by dropping hunks. Preserve eyeblossom, force-load, legacy Atlas ABI and stonecutter fixes independently.
+
+Before building a candidate, compare fishing changes in upstream main against the reference: owner entity ID in spawn data, normal base entity tick, water/flotation and bite timers, retrieve/loot/XP and rod hand/durability, collision and cleanup. Run `cargo test --locked -p pumpkin-core --lib entity::projectile::fishing_bobber::tests` (retain equivalent regression coverage if upstream reorganizes the code), full core and affected supporting tests, and eyeblossom source guard. Record source commit, diff, build flags and binary/guest hashes. Use isolated build cache and shared staging port 25566; validate actual running hashes, matching feed, Atlas load and clean restart.
+
+Retirement requires evidence that upstream main actually solves the same bugs: real Java client cast/line, floating/bite, successful catch/item pickup/XP/wear in Survival, early/missed reel and offhand/cleanup tests. Verify protected eyeblossom transitions and stonecutter separately. Record upstream replacement commit and staging gameplay results before retiring the local patch; if tests fail, retain/rework the patch. No production promotion until staging acceptance, fresh verified full backup, paired rollback and approved deployment. Source presence or green unit tests alone are not gameplay proof.
+
+Current state: candidate staged, 1064 automated tests passed; real-client acceptance still pending, production unchanged. See TESTS.md and qa/fishing-5c1133f.json.

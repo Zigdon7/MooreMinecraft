@@ -44,3 +44,7 @@ Tested binary SHA256:
 ## Protected eyeblossom disconnect mitigation
 
 See [EYEBLOSSOM-DISCONNECT.md](EYEBLOSSOM-DISCONNECT.md). Every future engine candidate must retain this mitigation or a verified upstream replacement; run the source preflight before building/promoting. Current documentation does not claim production deployment.
+
+## Protected fishing fix
+
+Follow [fishing/UPDATE-GATE.md](fishing/UPDATE-GATE.md) before every engine update. Preserve or deliberately rebase the fix until upstream main demonstrably resolves the same behavior in shared-staging regression and real-client tests.
