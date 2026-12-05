@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "packId": "saturn",
-  "version": "0.1.3-dev",
+  "version": "0.2.1",
   "minecraft": "26.3",
   "fabricLoader": "0.20.1",
   "mods": [
@@ -17,13 +17,14 @@
     {
       "id": "saturn_atlas",
       "repo": "Zigdon7/MooreMinecraft",
-      "tag": "staging-atlas-320d470",
-      "asset": "saturn-atlas-companion-0.1.3-dev.jar",
-      "sha256": "e63dfdc11707ceade7a157b9e266966ff19c774ce5e74d3f87ddb94f26074165",
-      "size": 53011,
-      "version": "0.1.3-dev"
+      "tag": "atlas-v0.2.3",
+      "asset": "saturn-atlas-companion-0.2.1.jar",
+      "sha256": "23bf630f2ad1ff7aea33941fe372311f365a04b0d29fe66a7e7a55c2d0a5008e",
+      "size": 57875,
+      "version": "0.2.1"
     }
   ],
+  "serverPluginVersion": "0.2.4",
   "channel": "staging",
-  "serverPluginVersion": "0.1.2-dev"
+  "engineManifest": "https://github.com/Zigdon7/MooreMinecraft/releases/download/fishing-staging-5c1133f/engine-manifest.json"
 }

@@ -1,17 +1,16 @@
-# Active stonecutter engine staging (2026-12-05)
+# Active fishing + stonecutter engine staging (2026-12-05)
 
-Port **25566** currently serves a separate **Creative**, plugin-free stonecutter
-candidate for Java **26.3** (protocol 777), with online authentication enabled.
-No Fabric companion/client-pack change is required for this isolated test.
-Engine/source downloads and hashes: [stonecutter-engine.json](stonecutter-engine.json).
-Automated checks and runtime evidence: [QA record](../../qa/stonecutter-8cff54d.json).
-The stonecutter test fixture is at **6, 101, 6**. GUI selection, authenticated join,
-external reachability and production plugin compatibility are not yet verified.
-Production is not promoted. The prior Atlas staging world/data is retained.
+Port **25566** serves combined candidate **5c1133f**, Java **26.3** / protocol **777**, online authentication enabled, Creative, separate world. Protected eyeblossom, force-load and legacy preload fixes are retained. Production has not been promoted.
 
-The Atlas/client-manager guide and component feed below describe the retained
-older setup, **not** the currently active plugin-free engine test environment.
-They have not been relabelled as this engine candidate.
+Engine/source and matching hashes: [fishing-engine.json](fishing-engine.json), also published as engine-manifest.json in [the prerelease](https://github.com/Zigdon7/MooreMinecraft/releases/tag/fishing-staging-5c1133f).
+
+The updated staging pack/components pin the unchanged production-compatible **Atlas companion 0.2.1** and **Atlas guest 0.2.4**. No new client code is needed for fishing. The Windows updater component is unchanged. This branch's feeds and the dedicated release manifest describe the candidate; do not confuse them with historical stonecutter/Atlas manifests.
+
+Stonecutter fixture: **6, 101, 6**. Fishing deck: **14, 104, 1**, pool around **22, 103, 1**. Use a real rod, wait for bite, reel, check item/XP/durability, repeat main/offhand, missed/early reel and switching away from rod. Verify line/particles and eyeblossom transitions; capture video. Real-client gameplay remains unverified.
+
+All **1064 automated tests pass**. Atlas clean-start compatibility works, but dynamic plugin unload/load fails duplicate permission registration on **both this candidate and the unchanged live baseline**. Use a normal server restart, not plugin hot reload. See [test notes](../../server-patches/pumpkin/fishing/TESTS.md).
+
+The older Atlas guide below is retained as historical context, not a claim that its old versions describe the active engine candidate.
 
 ---
 

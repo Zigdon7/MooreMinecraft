@@ -1,0 +1,46 @@
+{
+  "checked_at": "2026-12-05T07:45:44.980859+00:00",
+  "port": 25566,
+  "pid": 1660859,
+  "source_commit": "5c1133fa33dbed042682e5ca15cfcf1837625ae1",
+  "running_sha256": "fd3349faa9bfa01e200c90220f5b0a838a6222a806d5204b9cfc4841b39e7c24",
+  "status": {
+    "version": {
+      "name": "26.3",
+      "protocol": 777
+    },
+    "players": {
+      "max": 4,
+      "online": 0,
+      "sample": []
+    },
+    "description": {
+      "text": "Saturn Fishing + Stonecutter TEST - 5c1133f"
+    },
+    "favicon": null,
+    "enforceSecureChat": true
+  },
+  "plugins": [
+    {
+      "file": "saturn-atlas.wasm",
+      "sha256": "edae35900d15378247ab27a4d94540ff72f6434b856e613f02ba9f30c52033cf"
+    }
+  ],
+  "client_pack_required": false,
+  "real_client_fishing": "unverified",
+  "production_promoted": false,
+  "automated_tests_passed": 1064,
+  "eyeblossom_source_guard": "passed",
+  "staging_backup_verified": true,
+  "staging_saved_restart": "passed",
+  "persisted_stonecutter_fixture": "passed",
+  "persisted_fishing_pool_fixture": "passed",
+  "atlas_after_datapack_reload": "active",
+  "atlas_after_clean_restart": "active",
+  "atlas_dynamic_reload": "existing duplicate permission failure reproduced on unchanged live baseline",
+  "remote_engine_manifest_and_download_hash": "matched installed and running engine",
+  "engine_manifest": "https://github.com/Zigdon7/MooreMinecraft/releases/download/fishing-staging-5c1133f/engine-manifest.json",
+  "owner_production_authorization": "2026-12-05: deploy to live after thorough testing; remains conditional on real-client acceptance",
+  "authenticated_join": "unverified",
+  "real_client_loot_xp_line_particles": "unverified"
+}

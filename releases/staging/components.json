@@ -1,23 +1,24 @@
 {
   "schema": 1,
-  "tag": "staging-atlas-320d470",
+  "tag": "fishing-staging-5c1133f",
   "channel": "staging",
+  "source": "ffe6b3ad7af29e1e4571be60a0a3c1bf8fcdc6dc",
   "components": [
     {
       "type": "fabric-client",
-      "version": "0.1.3-dev",
-      "asset": "saturn-atlas-companion-0.1.3-dev.jar",
-      "size": 53011,
-      "sha256": "e63dfdc11707ceade7a157b9e266966ff19c774ce5e74d3f87ddb94f26074165",
-      "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/staging-atlas-320d470/saturn-atlas-companion-0.1.3-dev.jar"
+      "version": "0.2.1",
+      "asset": "saturn-atlas-companion-0.2.1.jar",
+      "size": 57875,
+      "sha256": "23bf630f2ad1ff7aea33941fe372311f365a04b0d29fe66a7e7a55c2d0a5008e",
+      "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/atlas-v0.2.3/saturn-atlas-companion-0.2.1.jar"
     },
     {
       "type": "pumpkin-server",
-      "version": "0.1.2-dev",
+      "version": "0.2.4",
       "asset": "saturn_atlas.wasm",
-      "size": 1175917,
-      "sha256": "36020b6986c95ea48882dfb649dddecb4647940d00300d782e527a1ab2331672",
-      "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/staging-atlas-320d470/saturn_atlas.wasm"
+      "size": 1251756,
+      "sha256": "edae35900d15378247ab27a4d94540ff72f6434b856e613f02ba9f30c52033cf",
+      "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/server-v0.2.4/saturn_atlas.wasm"
     },
     {
       "type": "windows-updater",
@@ -26,15 +27,10 @@
       "size": 51712378,
       "sha256": "c931cce31febe2aa6df7f2ce18b9e5f99a6d3d4229a7aa2991c6fc777e042a7a",
       "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/manager-v0.3.0/Saturn-Mod-Manager.exe"
-    },
-    {
-      "type": "fabric-library",
-      "version": "0.165.2+26.3",
-      "asset": "fabric-api-0.165.2+26.3.jar",
-      "size": 1779306,
-      "sha256": "2612a078a5daa06d9a14cabad40fe66de36b8cb22ee8cdf346d5d9894478c392",
-      "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/staging-v0.1.2/fabric-api-0.165.2+26.3.jar"
     }
   ],
-  "source": "320d470"
+  "server_source": "66d412f496fe7834aaeaa427533528f7fd33e159",
+  "native_source": "5c1133fa33dbed042682e5ca15cfcf1837625ae1",
+  "native_sha256": "fd3349faa9bfa01e200c90220f5b0a838a6222a806d5204b9cfc4841b39e7c24",
+  "engine_manifest": "https://github.com/Zigdon7/MooreMinecraft/releases/download/fishing-staging-5c1133f/engine-manifest.json"
 }
