@@ -1,5 +1,5 @@
 diff --git a/crates/pumpkin-core/src/entity/projectile/fishing_bobber.rs b/crates/pumpkin-core/src/entity/projectile/fishing_bobber.rs
-index bb5751e..aeb9386 100644
+index bb5751e..96129b1 100644
 --- a/crates/pumpkin-core/src/entity/projectile/fishing_bobber.rs
 +++ b/crates/pumpkin-core/src/entity/projectile/fishing_bobber.rs
 @@ -1,231 +1,499 @@
@@ -331,8 +331,10 @@ index bb5751e..aeb9386 100644
 +
 +        if self.entity.on_ground.load(Ordering::Relaxed) {
 +            damage = 2;
-+        }
-+
+         }
+ 
+-        if self.in_ground.load(Ordering::Relaxed) {
+-            dmg = dmg.max(2);
 +        damage
 +    }
 +
@@ -343,8 +345,7 @@ index bb5751e..aeb9386 100644
 +            return;
          }
  
--        if self.in_ground.load(Ordering::Relaxed) {
--            dmg = dmg.max(2);
+-        dmg
 +        let owner_root = root_vehicle_uuid(owner);
 +        let search = self
 +            .entity
@@ -361,7 +362,7 @@ index bb5751e..aeb9386 100644
 +
 +        if !still_riding {
 +            self.left_owner.store(true, Ordering::Relaxed);
-         }
++        }
 +    }
 +
 +    /// Vanilla `FishingHook.tick`: the bite motion uses a random reseeded from the hook UUID and
@@ -392,8 +393,7 @@ index bb5751e..aeb9386 100644
 +        let Some(server) = world.server.upgrade() else {
 +            return Some(exp_to_drop);
 +        };
- 
--        dmg
++
 +        let mut event = PlayerFishEvent::new(
 +            owner,
 +            caught.map(|entity| entity.get_entity().entity_uuid),
@@ -587,7 +587,7 @@ index bb5751e..aeb9386 100644
 +        // Vanilla moves the hook through the engine's collision resolution, so it comes to rest on
 +        // block surfaces instead of hovering above them.
 +        entity.move_entity(caller, velocity);
-+
+ 
 +        // Vanilla zeroes the hook's momentum when it comes to rest while flying.
 +        if matches!(state, HookState::Flying)
 +            && (entity.on_ground.load(Ordering::Relaxed)
@@ -599,7 +599,7 @@ index bb5751e..aeb9386 100644
 +            .velocity
 +            .store(entity.velocity.load() * Self::INERTIA);
 +    }
- 
++
 +    /// Vanilla `FishingHook.checkCollision`: ray-cast the movement, hooking the nearest entity or
 +    /// stopping at the nearest block.
 +    fn check_collision(
@@ -673,7 +673,7 @@ index bb5751e..aeb9386 100644
 +                closest_t = t;
 +                hooked = Some(candidate.entity_id);
 +                hit_block = false;
-             }
++            }
 +        }
 +
 +        if let Some(id) = hooked {
@@ -686,11 +686,7 @@ index bb5751e..aeb9386 100644
 +            *velocity = *velocity * closest_t;
 +        }
 +    }
- 
--            let ebb = cand.get_entity().bounding_box.load().expand(0.3, 0.3, 0.3);
--            if ebb.intersects(&search_box) {
--                self.hooked_entity_id
--                    .store(cand.get_entity().entity_id, Ordering::Relaxed);
++
 +    /// Vanilla `FishingHook.setHookedEntity`: records the hooked entity and syncs it to the client.
 +    fn set_hooked_entity(&self, hooked_id: Option<i32>) {
 +        self.state
@@ -713,7 +709,7 @@ index bb5751e..aeb9386 100644
 +                let owner_pos = owner.pos.load();
 +                let bobber_pos = self.entity.pos.load();
 +                return owner_pos.squared_distance_to_vec(&bobber_pos) > 1024.0;
-+            }
+             }
 +        }
 +        true
 +    }
@@ -735,7 +731,11 @@ index bb5751e..aeb9386 100644
 +    ) {
 +        let entity = self.get_entity();
 +        let pos = entity.pos.load();
-+
+ 
+-            let ebb = cand.get_entity().bounding_box.load().expand(0.3, 0.3, 0.3);
+-            if ebb.intersects(&search_box) {
+-                self.hooked_entity_id
+-                    .store(cand.get_entity().entity_id, Ordering::Relaxed);
 +        let mut fishing_speed = 1;
 +        let above = block_pos.up();
 +        if rand::random::<f32>() < 0.25 && world.is_raining_at(&above) {
@@ -942,18 +942,22 @@ index bb5751e..aeb9386 100644
  impl EntityBase for FishingBobberEntity {
      fn get_projectile_owner(&self) -> Option<&ProjectileOwner> {
          Some(&self.owner)
-@@ -308,11 +841,285 @@ impl EntityBase for FishingBobberEntity {
+@@ -308,11 +841,290 @@ impl EntityBase for FishingBobberEntity {
      fn cast_any(&self) -> &dyn std::any::Any {
          self
      }
 -    fn on_hit(&self, _hit: ProjectileHit) {
 -        self.has_hit.store(true, Ordering::Relaxed);
--    }
- 
-     fn tick(&self, caller: &dyn EntityBase, _server: &Server) {
-         self.process_tick(caller);
-     }
- }
++
++    fn tick(&self, caller: &dyn EntityBase, server: &Server) {
++        // Vanilla Projectile.tick delegates to Entity.tick before the fishing state machine:
++        // previous position, fluid contact, portals, fire and void removal still apply.
++        self.entity.tick(caller, server);
++        if !self.entity.removed.load(Ordering::Relaxed) {
++            self.process_tick(caller);
++        }
++    }
++}
 +
 +#[cfg(test)]
 +mod tests {
@@ -1066,8 +1070,10 @@ index bb5751e..aeb9386 100644
 +                "bobber settled at {y}, expected the surface at {surface}"
 +            );
 +        }
-+    }
-+
+     }
+ 
+-    fn tick(&self, caller: &dyn EntityBase, _server: &Server) {
+-        self.process_tick(caller);
 +    #[test]
 +    fn throw_uses_the_look_direction() {
 +        // Due +Z at the default rotation, spawned 0.3 blocks in front of the eye.
@@ -1229,8 +1235,8 @@ index bb5751e..aeb9386 100644
 +            Vector3::new(0.0, 0.0, 0.0),
 +            "the detached hook resumed its old flight"
 +        );
-+    }
-+}
+     }
+ }
 diff --git a/crates/pumpkin-core/src/entity/projectile/mod.rs b/crates/pumpkin-core/src/entity/projectile/mod.rs
 index 4bcce9d..437494e 100644
 --- a/crates/pumpkin-core/src/entity/projectile/mod.rs
