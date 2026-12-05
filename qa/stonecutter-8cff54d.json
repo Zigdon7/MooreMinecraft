@@ -1,0 +1,35 @@
+{
+  "source_commit": "8cff54d5a776c229dde5644d80ec9bfac774cfa8",
+  "running_sha256": "e3736fb7cbae2cc93d39713c6bef94596ef578be57f92f31760bf3d928396fe3",
+  "port": 25566,
+  "version": {
+    "name": "26.3",
+    "protocol": 777
+  },
+  "plugins": [],
+  "tests": {
+    "protocol": {
+      "passed": 146,
+      "failed": 0
+    },
+    "stonecutter_inventory": {
+      "passed": 5,
+      "failed": 0
+    }
+  },
+  "runtime": {
+    "startup": "passed",
+    "reload": "passed",
+    "save_and_graceful_restart": "passed",
+    "local_status_after_restart": "passed",
+    "real_client_gui": "unverified",
+    "authenticated_join": "unverified",
+    "external_connectivity": "unverified",
+    "plugin_runtime_compatibility": "unverified (plugin-free isolated environment)",
+    "fixture_blocks_after_restart": "passed after explicitly loading chunk 0,0",
+    "force_load_ticket_persistence": "not established; chunk was explicitly loaded for diagnostics"
+  },
+  "protected_eyeblossom_source_guard": "passed",
+  "production_promoted": false,
+  "production_binary_unchanged_sha256": "1ee1ae554186a73014d67dc41685daef3664564ceaa17418578506baee6dbc62"
+}

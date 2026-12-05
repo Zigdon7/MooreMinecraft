@@ -1,3 +1,20 @@
+# Active stonecutter engine staging (2026-12-05)
+
+Port **25566** currently serves a separate **Creative**, plugin-free stonecutter
+candidate for Java **26.3** (protocol 777), with online authentication enabled.
+No Fabric companion/client-pack change is required for this isolated test.
+Engine/source downloads and hashes: [stonecutter-engine.json](stonecutter-engine.json).
+Automated checks and runtime evidence: [QA record](../../qa/stonecutter-8cff54d.json).
+The stonecutter test fixture is at **6, 101, 6**. GUI selection, authenticated join,
+external reachability and production plugin compatibility are not yet verified.
+Production is not promoted. The prior Atlas staging world/data is retained.
+
+The Atlas/client-manager guide and component feed below describe the retained
+older setup, **not** the currently active plugin-free engine test environment.
+They have not been relabelled as this engine candidate.
+
+---
+
 # Saturn staging setup
 
 Staging only: Java **26.3**, Fabric Loader **0.20.1**, server port **25566**, Survival Overworld. Production is unchanged.

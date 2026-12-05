@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "channel": "staging",
+  "tag": "stonecutter-staging-8cff54d",
+  "purpose": "dedicated stonecutter engine test environment (not a mod-manager executable update)",
+  "minecraft_java": "26.3",
+  "protocol": 777,
+  "port": 25566,
+  "source_commit": "8cff54d5a776c229dde5644d80ec9bfac774cfa8",
+  "engine": {
+    "asset": "pumpkin-26.3-stonecutter-8cff54d-linux-x86_64",
+    "size": 138470016,
+    "sha256": "e3736fb7cbae2cc93d39713c6bef94596ef578be57f92f31760bf3d928396fe3",
+    "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/stonecutter-staging-8cff54d/pumpkin-26.3-stonecutter-8cff54d-linux-x86_64"
+  },
+  "source_archive": {
+    "asset": "pumpkin-8cff54d-source.tar.gz",
+    "size": 34867732,
+    "sha256": "12f94eb32e4239064ec5a0134461b3a2004dfb4cc85e155edfab511ab19f0e60",
+    "download": "https://github.com/Zigdon7/MooreMinecraft/releases/download/stonecutter-staging-8cff54d/pumpkin-8cff54d-source.tar.gz"
+  },
+  "plugins": [],
+  "client_pack_required": false,
+  "build": {
+    "command": "cargo rustc --locked --release -p pumpkin -- -C lto=thin -C llvm-args=-threads=1",
+    "features": "default (legacy pumpkin:plugin@0.1.0 host)",
+    "rustc": "1.100.0",
+    "cc": "existing user-local Zig 0.17.1"
+  },
+  "tests": {
+    "protocol_passed": 146,
+    "stonecutter_inventory_passed": 5,
+    "eyeblossom_source_guard": "passed",
+    "gui_gameplay": "unverified"
+  },
+  "production_promoted": false
+}
